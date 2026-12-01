@@ -83,6 +83,7 @@
     background:radial-gradient(600px 400px at 85% 10%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 70%),
                radial-gradient(500px 400px at 5% 60%,color-mix(in srgb,var(--teal) 12%,transparent),transparent 70%)}
   .gt{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+  #field{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
   a{color:inherit}
   ::selection{background:var(--ink);color:var(--paper)}
   :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -343,6 +344,7 @@
 </head>
 
 <body>
+<canvas id="field" aria-hidden="true"></canvas>
 <a class="skip" href="#main">Skip to content</a>
 
 <header>
@@ -420,6 +422,7 @@
   <!-- FACTS -->
   <div class="facts rv">
     <div class="fact"><div class="n">6</div><div class="l mono">Peer-reviewed papers</div></div>
+    <div class="fact"><div class="n">3</div><div class="l mono">Papers accepted in 2026</div></div>
     <div class="fact"><div class="n">2023</div><div class="l mono">Ph.D. · ENS de Lyon</div></div>
     <div class="fact"><div class="n">4</div><div class="l mono">Countries · NP · NZ · TH · FR</div></div>
   </div>
@@ -532,7 +535,7 @@
       <li class="pub rv" data-c="rl">
         <span class="yr">2026</span>
         <div><div class="t">Safety-Aware SD-WAN QoS Control via Neural CBF and Distributional RL</div><div class="a"><b>G. Bista</b>, K. Singh</div></div>
-        <div class="v">IFIP Networking<small class="badge b-pub">Accepted</small></div>
+        <div class="v">IFIP Networking (workshop)<small class="badge b-pub">Accepted</small></div>
       </li>
       <li class="pub rv" data-c="rl">
         <span class="yr">2025</span>
@@ -746,6 +749,85 @@
   const tt = document.getElementById('toTop');
   addEventListener('scroll', () => tt.classList.toggle('show', scrollY > 700), { passive: true });
   tt.onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
+
+  // ===== Interactive dot field (water-like ripple) =====
+  (() => {
+    const cv = document.getElementById('field');
+    const ctx = cv.getContext('2d');
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let W, H, dpr, dots = [], gap, t = 0, running = true;
+    const mouse = { x: -9999, y: -9999, active: false };
+    const ripples = [];
+
+    function css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+    function hexRGB(h){ h=h.replace('#',''); if(h.length===3) h=h.split('').map(c=>c+c).join(''); const n=parseInt(h,16); return [n>>16&255,n>>8&255,n&255]; }
+    let cA, cB;
+    function readColors(){ cA = hexRGB(css('--accent')||'#1f6feb'); cB = hexRGB(css('--teal')||'#18b6a4'); }
+
+    function build(){
+      dpr = Math.min(devicePixelRatio || 1, 2);
+      W = innerWidth; H = innerHeight;
+      cv.width = W * dpr; cv.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      gap = W < 700 ? 34 : 28;
+      dots = [];
+      for (let y = gap / 2; y < H + gap; y += gap)
+        for (let x = gap / 2; x < W + gap; x += gap)
+          dots.push({ hx: x, hy: y, x, y, vx: 0, vy: 0 });
+      readColors();
+    }
+
+    function frame(){
+      if (!running) return;
+      t += 0.016;
+      ctx.clearRect(0, 0, W, H);
+      const R = 170, R2 = R * R;
+      for (let i = ripples.length - 1; i >= 0; i--) { ripples[i].r += 7; if (ripples[i].r > Math.max(W, H)) ripples.splice(i, 1); }
+
+      for (const d of dots) {
+        // gentle idle wave, like a calm water surface
+        const wave = reduce ? 0 : Math.sin(t * 1.2 + d.hx * 0.012 + d.hy * 0.008) * 2.2;
+        const tx = d.hx, ty = d.hy + wave;
+
+        // push away from cursor
+        if (mouse.active) {
+          const dx = d.x - mouse.x, dy = d.y - mouse.y, dist2 = dx * dx + dy * dy;
+          if (dist2 < R2 && dist2 > 0.01) {
+            const dist = Math.sqrt(dist2), f = (1 - dist / R) * 2.4;
+            d.vx += (dx / dist) * f; d.vy += (dy / dist) * f;
+          }
+        }
+        // click ripples: a moving ring that shoves dots outward
+        for (const r of ripples) {
+          const dx = d.hx - r.x, dy = d.hy - r.y, dist = Math.hypot(dx, dy), band = Math.abs(dist - r.r);
+          if (band < 30 && dist > 0.01) { const f = (1 - band / 30) * 3 * r.s; d.vx += dx / dist * f; d.vy += dy / dist * f; }
+        }
+        // spring back + damping = water-like wobble
+        d.vx += (tx - d.x) * 0.045; d.vy += (ty - d.y) * 0.045;
+        d.vx *= 0.88; d.vy *= 0.88;
+        d.x += d.vx; d.y += d.vy;
+
+        const disp = Math.min(Math.hypot(d.x - tx, d.y - ty) / 30, 1);
+        const k = d.hx / W;
+        const r = cA[0] + (cB[0] - cA[0]) * k, g = cA[1] + (cB[1] - cA[1]) * k, b = cA[2] + (cB[2] - cA[2]) * k;
+        ctx.fillStyle = `rgba(${r|0},${g|0},${b|0},${0.26 + disp * 0.6})`;
+        ctx.beginPath(); ctx.arc(d.x, d.y, 1.5 + disp * 1.8, 0, 6.283); ctx.fill();
+      }
+      for (const r of ripples) r.s *= 0.97;
+      requestAnimationFrame(frame);
+    }
+
+    addEventListener('pointermove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; }, { passive: true });
+    addEventListener('pointerleave', () => { mouse.active = false; });
+    document.addEventListener('mouseleave', () => { mouse.active = false; });
+    addEventListener('pointerdown', e => { if (!reduce) ripples.push({ x: e.clientX, y: e.clientY, r: 0, s: 1 }); }, { passive: true });
+    addEventListener('touchend', () => { mouse.active = false; }, { passive: true });
+    addEventListener('resize', build);
+    document.addEventListener('visibilitychange', () => { running = !document.hidden; if (running) requestAnimationFrame(frame); });
+    new MutationObserver(readColors).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    build(); requestAnimationFrame(frame);
+  })();
 </script>
 </body>
 </html>
